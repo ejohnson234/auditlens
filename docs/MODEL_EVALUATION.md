@@ -1,4 +1,4 @@
-# Synthetic experiment
+# Original seed-42 experiment
 
 From backend run python experiment.py after seeding. The experiment recalculates default scores before joining labels by journal ID. It compares descending amount with descending points. Ties use descending database entry ID to match the explorer. Seed 42 contains 1,318 injected examples in 50,000 journals (2.636%). No learned parameters or held-out validation were used.
 
@@ -18,3 +18,7 @@ From backend run python experiment.py after seeding. The experiment recalculates
 For 100 slots the amount baseline recovers more labels, reflecting deliberately amplified amounts. At 500 slots the composite recovers 61.2% precision versus 28.4%. At 40 points it recovers 151 self-approval examples but zero weekend injections. Review capacity and scenario coverage both matter. At an assumed 15 minutes each, 1,020 reviews would take 255 hours.
 
 An unlabeled original of a duplicate can legitimately merit review. FP here means unlabeled selection. Synthetic labels encode design choices, with related examples and rules sharing assumptions. Performance cannot be extrapolated to real misstatements. Preserve an independent future holdout and compare multiple seeds before tuning weights.
+
+## Repeated experiments
+
+Run `python validation.py --start 100 --seeds 10 --n 3000 --rate 0.025` from backend. This replaces evaluation.json.gz, the compressed synthetic research archive read by the Evaluation tab. Preserve the existing file to compare runs. The timestamp changes on replay. The archive contains all split-level rankings, curves, budgets, thresholds, scenario recovery, overlaps, counts and holdout summaries. See the [1.1 report](MILESTONE_1_1.md) and [metric definitions](STATISTICAL_METHODOLOGY.md).

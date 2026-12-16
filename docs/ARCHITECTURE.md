@@ -15,10 +15,16 @@ flowchart LR
   UI --> History[(Review events)]
   Labels[Separate synthetic labels] --> Evaluation[Offline experiment]
   Rules --> Evaluation
+  Evaluation --> Archive[Compressed synthetic results]
+  Archive --> UI
+  UI --> Excel[Authorized workbook]
 ```
 
 ```mermaid
 erDiagram
+  ENGAGEMENTS ||--o{ MEMBERS : assigns
+  MEMBERS ||--o{ SESSIONS : authenticates
+  ENGAGEMENTS ||--o{ ACTIVITY : records
   ENGAGEMENTS ||--o{ BATCHES : owns
   BATCHES ||--o{ ENTRIES : contains
   ENTRIES ||--|{ LINES : groups
@@ -29,3 +35,5 @@ erDiagram
 ```
 
 schema.py defines relational constraints. ingestion.py and analytics.py own batch processing. api.py enforces access and paginates results. Scalar keys and ranking indexes support drilldown. JSON snapshots avoid rewriting historical configurations when weights change. Historical rule names currently depend on the version 1 catalog. PostgreSQL is the benchmark store. SQLite offers a single-file development alternative with lower write concurrency and different locking and type enforcement.
+
+Migration 110_links adds nullable entries.reverses. Dangling source IDs remain observable. Migration 111_access adds review details, members, sessions and activity. No existing score or review is rewritten. Batch report JSON carries the chart, source reference, scope and trial rows. This keeps historical upload snapshots self-contained while limiting indexed cross-period queries. Batch-local uniqueness prevents collisions across entities. Coverage counts uploads by engagement, entity and month without aggregating financial amounts. Reports and reviews join back to the authorized engagement. The experiment archive is shared synthetic research data and contains no operational records.

@@ -30,6 +30,7 @@ import {
   CalendarDays,
 } from "lucide-react";
 import "./style.css";
+import { Grid, Evaluation } from "./Evaluation";
 const nav = [
   "Overview",
   "Journal explorer",
@@ -37,6 +38,8 @@ const nav = [
   "Reconciliation",
   "Import center",
   "Detection runs",
+  "Evaluation",
+  "Activity",
 ];
 const icons = [
   LayoutDashboard,
@@ -45,6 +48,8 @@ const icons = [
   Scale,
   FileUp,
   SlidersHorizontal,
+  Scale,
+  ClipboardCheck,
 ];
 const number = (n: number) => n.toLocaleString("en-US");
 const usd = (n: number) =>
@@ -57,6 +62,14 @@ const brand = (
 );
 type Row = Record<string, any>;
 export function Schedule({ r }: { r: Row }) {
+  const [only, filter] = useState(false);
+  const cash = (n: number | null) =>
+    n == null
+      ? "—"
+      : (n / 100).toLocaleString("en-US", {
+          style: "currency",
+          currency: r.scope.currency,
+        });
   return (
     <article>
       <h2>Population reconciliation</h2>
@@ -75,11 +88,76 @@ export function Schedule({ r }: { r: Row }) {
           Row {i.row} · {i.error}
         </p>
       ))}
+      {r.trial && (
+        <>
+          <h2>
+            Trial balance · {r.scope.entity} / {r.scope.ledger} ·{" "}
+            {r.scope.period}
+          </h2>
+          <p>
+            Source {r.scope.source} · {r.scope.currency} · Debit positive ·
+            Difference equals calculated less supplied closing
+          </p>
+          {r.errors.map((e: string) => (
+            <p key={e} className="warn">
+              {e}
+            </p>
+          ))}
+          <label>
+            <input
+              type="checkbox"
+              checked={only}
+              onChange={(e) => filter(e.target.checked)}
+            />{" "}
+            Exceptions only
+          </label>
+          <Grid
+            headers={[
+              "Account",
+              "Opening",
+              "Debits",
+              "Credits",
+              "Calculated",
+              "Supplied",
+              "Difference",
+              "Status",
+            ]}
+            rows={r.trial
+              .filter((t: Row) => !only || t.status !== "Reconciled")
+              .map((t: Row) => [
+                t.account,
+                cash(t.control.opening),
+                cash(t.debit),
+                cash(t.credit),
+                cash(t.calculated),
+                cash(t.control.closing),
+                cash(t.difference),
+                <details>
+                  <summary
+                    className={t.status === "Reconciled" ? "good" : "warn"}
+                  >
+                    {t.status}
+                  </summary>
+                  Prior {cash(t.control.prior)}
+                  <br />
+                  Source debits {cash(t.control.debit)}
+                  <br />
+                  Source credits {cash(t.control.credit)}
+                  <br />
+                  {t.issues.join(" · ")}
+                  {t.missing.length > 0 &&
+                    " Missing controls: " + t.missing.join(", ")}
+                </details>,
+              ])}
+          />
+        </>
+      )}
       {r.schedule.length ? (
         <>
           <p>
-            Observed less source · USD, debit positive · account activity
-            assumes zero opening balances
+            {r.scope
+              ? "Population counts"
+              : "Observed less source · USD net activity only · Opening and closing balances unverified"}
           </p>
           <table>
             <thead>
@@ -129,10 +207,15 @@ export function App() {
     [entry, open] = useState<Row>(),
     [filter, filterBy] = useState<Row>({}),
     [busy, setBusy] = useState(false);
-  async function api(path: string, options: RequestInit = {}) {
+  const [result, setResult] = useState<Row>(),
+    [events, setEvents] = useState<Row[]>([]),
+    [individual, toggle] = useState(false),
+    [entity, entityFilter] = useState(""),
+    [period, periodFilter] = useState("");
+  async function api(path: string, options: RequestInit = {}, token = key) {
     const r = await fetch("/api/" + path, {
       ...options,
-      headers: { Authorization: "Bearer " + key, ...options.headers },
+      headers: { Authorization: "Bearer " + token, ...options.headers },
     });
     const response = await r.json();
     if (!r.ok)
@@ -158,6 +241,8 @@ export function App() {
     setData(await api("workspace"));
   }
   function go(i: number) {
+    if (i === 6 && !result) act(async () => setResult(await api("evaluation")));
+    if (i === 7) act(async () => setEvents(await api("activity")));
     setTab(i);
     filterBy({});
     open(undefined);
@@ -192,7 +277,18 @@ export function App() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            act(load);
+            const f = new FormData(e.currentTarget);
+            if (individual)
+              act(async () => {
+                const session = await api("login", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify(Object.fromEntries(f)),
+                });
+                setKey(session.token);
+                setData(await api("workspace", {}, session.token));
+              });
+            else act(load);
           }}
         >
           {brand}
@@ -201,14 +297,44 @@ export function App() {
             Use your local demonstration key from backend/demo.key. Synthetic
             data only.
           </p>
-          <input
-            required
-            type="password"
-            aria-label="Access key"
-            placeholder="Access key"
-            value={key}
-            onChange={(e) => setKey(e.target.value.trim())}
-          />
+          <label>
+            <input
+              type="checkbox"
+              checked={individual}
+              onChange={(e) => {
+                toggle(e.target.checked);
+                setKey("");
+              }}
+            />{" "}
+            Individual sign-in
+          </label>
+          {individual ? (
+            <>
+              <input
+                required
+                name="engagement"
+                aria-label="Engagement ID"
+                placeholder="Engagement ID"
+                type="number"
+              />
+              <input required name="username" placeholder="Username" />
+              <input
+                required
+                name="password"
+                type="password"
+                placeholder="Password"
+              />
+            </>
+          ) : (
+            <input
+              required
+              type="password"
+              aria-label="Access key"
+              placeholder="Access key"
+              value={key}
+              onChange={(e) => setKey(e.target.value.trim())}
+            />
+          )}
           <button disabled={busy}>
             Open workspace <ChevronRight />
           </button>
@@ -216,6 +342,17 @@ export function App() {
         </form>
       </main>
     );
+  const reports = ["admin", "manager", "reviewer", "demo"].includes(
+    data.engagement.role,
+  );
+  const operator = ["admin", "manager", "analyst", "demo"].includes(
+    data.engagement.role,
+  );
+  const usd = (n: number) =>
+    (n / 100).toLocaleString("en-US", {
+      style: "currency",
+      currency: r?.scope?.currency || "USD",
+    });
   const top = Object.keys(s?.counts || {})
     .sort((a, b) => s.counts[b] - s.counts[a])
     .slice(0, 5);
@@ -234,6 +371,7 @@ export function App() {
         {brand}
         <small>ENGAGEMENT</small>
         {nav.map((name, i) => {
+          if ((i === 7 && !reports) || (i === 4 && !operator)) return null;
           const Icon = icons[i];
           return (
             <button
@@ -261,7 +399,7 @@ export function App() {
           <ChevronRight />
           {data.engagement.name}
           <span />
-          <b className="avatar">DR</b>
+          {data.engagement.actor} · {data.engagement.role}
         </header>
         <section>
           <div className="line">
@@ -284,6 +422,7 @@ export function App() {
                   >
                     {data.batches.map((b: Row) => (
                       <option key={b.id} value={b.id}>
+                        {b.report.scope?.entity} {b.report.scope?.period}{" "}
                         {b.filename} · #{b.id}
                       </option>
                     ))}
@@ -291,7 +430,26 @@ export function App() {
                   <ChevronDown />
                 </label>
               )}
-              {run && (
+              {run && reports && (
+                <button
+                  onClick={() =>
+                    act(async () => {
+                      const res = await fetch("/api/runs/" + run.id + "/xlsx", {
+                        headers: { Authorization: "Bearer " + key },
+                      });
+                      if (!res.ok) throw Error("Workbook unavailable");
+                      const link = document.createElement("a");
+                      link.href = URL.createObjectURL(await res.blob());
+                      link.download = "run-" + run.id + ".xlsx";
+                      link.click();
+                      setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+                    })
+                  }
+                >
+                  Excel
+                </button>
+              )}
+              {run && reports && (
                 <button
                   onClick={() =>
                     act(async () => {
@@ -326,7 +484,73 @@ export function App() {
               {error}
             </p>
           )}
-          {r && tab !== 4 && (
+          {tab === 6 && result && <Evaluation result={result} />}
+          {tab === 7 && data.engagement.role === "admin" && (
+            <article>
+              <h2>Engagement members</h2>
+              <Grid
+                headers={["Username", "Role"]}
+                rows={data.members.map((m: Row) => [m.username, m.role])}
+              />
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const form = e.currentTarget;
+                  act(async () => {
+                    await api(
+                      "members",
+                      post(Object.fromEntries(new FormData(form))),
+                    );
+                    form.reset();
+                    await load();
+                  });
+                }}
+              >
+                <label>
+                  Username
+                  <input
+                    name="username"
+                    pattern="[a-z][a-z0-9._\-]{1,39}"
+                    required
+                  />
+                </label>
+                <label>
+                  Role
+                  <select name="role" defaultValue="reader">
+                    {data.roles.map((role: string) => (
+                      <option key={role}>{role}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Initial password
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    name="password"
+                    minLength={14}
+                    required
+                  />
+                </label>
+                <button disabled={busy}>Add member</button>
+              </form>
+            </article>
+          )}
+          {tab === 7 && (
+            <article>
+              <h2>Recent activity</h2>
+              <Grid
+                headers={["Time", "Member", "Action", "Resource"]}
+                rows={events.map((e) => [
+                  e.created,
+                  e.actor,
+                  e.action,
+                  e.resource,
+                ])}
+              />
+            </article>
+          )}
+          {r && tab < 6 && tab !== 4 && (
             <div className="info">
               <button
                 className={r.status === "Reconciled" ? "good" : "warn"}
@@ -342,12 +566,12 @@ export function App() {
                 " · Source completeness not established"}
             </div>
           )}
-          {tab === 4 && (
+          {operator && tab === 4 && (
             <article>
               <h2>Import journal lines</h2>
               <p>
-                FY 2025 · USD · CSV or single-sheet XLSX up to 32 MiB. Use
-                fictional data only.
+                Legacy USD or monthly TB-1.1 · CSV or single-sheet XLSX up to 32
+                MiB. Use fictional data only.
               </p>
               <form
                 onSubmit={(e) => {
@@ -400,7 +624,87 @@ export function App() {
           )}
           {r && tab === 3 && (
             <>
-              <Schedule r={r} />
+              <article>
+                <h2>Engagement populations</h2>
+                {data.coverage?.length > 0 && (
+                  <details>
+                    <summary>Monthly upload coverage</summary>
+                    <Grid
+                      headers={[
+                        "Scope",
+                        "Uploads",
+                        "Reconciled",
+                        "Unverified",
+                        "Blocked",
+                      ]}
+                      rows={data.coverage.map((x: Row) => [
+                        x.scope.join(" / ") || "Engagement",
+                        x.uploads,
+                        x.counts.Reconciled || 0,
+                        x.unverified,
+                        x.blocked,
+                      ])}
+                    />
+                  </details>
+                )}
+                <p>
+                  Separate extracts. Counts include blocked uploads. No
+                  consolidation.
+                </p>
+                <div className="actions filters">
+                  <input
+                    aria-label="Entity filter"
+                    placeholder="Entity"
+                    value={entity}
+                    onChange={(e) => entityFilter(e.target.value)}
+                  />
+                  <input
+                    type="month"
+                    aria-label="Period filter"
+                    value={period}
+                    onChange={(e) => periodFilter(e.target.value)}
+                  />
+                </div>
+                <Grid
+                  headers={[
+                    "Dataset",
+                    "Entity",
+                    "Ledger",
+                    "Period",
+                    "Currency",
+                    "Status",
+                  ]}
+                  rows={data.batches
+                    .filter(
+                      (b: Row) =>
+                        (!entity ||
+                          b.report.scope?.entity
+                            .toLowerCase()
+                            .includes(entity.toLowerCase())) &&
+                        (!period || b.report.scope?.period === period),
+                    )
+                    .map((b: Row) => {
+                      const s = b.report.scope;
+                      return [
+                        <button
+                          className="link"
+                          onClick={() => {
+                            setBid(b.id);
+                            setRid(0);
+                          }}
+                        >
+                          #{b.id} {b.filename}
+                        </button>,
+                        s?.entity || "Legacy",
+                        s?.ledger,
+                        s?.period || "2025",
+                        s?.currency || "USD",
+                        b.report.status,
+                      ];
+                    })}
+                />
+              </article>
+              <Schedule key={batch.id} r={r} />
               <p className="hash">SHA-256 · {batch.digest}</p>
               {["Reconciled", "Unverified"].includes(r.status) && (
                 <button onClick={() => go(5)}>
@@ -422,13 +726,22 @@ export function App() {
                       go(0);
                     }}
                   >
-                    Run #{item.id} · {item.created.replace("T", " ")} ·{" "}
-                    {item.summary.flagged} flagged <ArrowUpRight />
+                    Run #{item.id} · v{item.config.version} ·{" "}
+                    {item.created.replace("T", " ")} · {item.summary.flagged}{" "}
+                    flagged <ArrowUpRight />
                   </button>
                 ))}
               </article>
               <article>
                 <h2>Detection policy</h2>
+                {run && (
+                  <details>
+                    <summary>Stored run #{run.id} configuration</summary>
+                    <pre className="scroll">
+                      {JSON.stringify(run.config, null, 2)}
+                    </pre>
+                  </details>
+                )}
                 <p>
                   Adjust rule weights or thresholds to create a new run. Set a
                   weight to zero to retain the signal without adding points.
@@ -455,7 +768,9 @@ export function App() {
                       name="policy"
                       rows={25}
                       defaultValue={JSON.stringify(
-                        run?.config || data.policy,
+                        run?.config.version === "1.1"
+                          ? run.config
+                          : data.policy,
                         null,
                         2,
                       )}
@@ -470,7 +785,9 @@ export function App() {
                   </div>
                   <button
                     disabled={
-                      busy || !["Reconciled", "Unverified"].includes(r.status)
+                      !operator ||
+                      busy ||
+                      !["Reconciled", "Unverified"].includes(r.status)
                     }
                   >
                     <Play />
@@ -483,8 +800,15 @@ export function App() {
           {tab < 3 && !run && (
             <article>
               No results yet.{" "}
-              <button onClick={() => go(batch ? 5 : 4)}>
-                {batch ? "Detection runs" : "Import center"}
+              <button
+                disabled={!batch && !operator}
+                onClick={() => go(batch ? 5 : 4)}
+              >
+                {batch
+                  ? "Detection runs"
+                  : operator
+                    ? "Import center"
+                    : "No dataset assigned"}
               </button>
             </article>
           )}
@@ -503,7 +827,11 @@ export function App() {
                     number(s.flagged),
                     ((100 * s.flagged) / a.entries).toFixed(1) + "% of entries",
                   ],
-                  ["High priority", number(s.high), "Score ≥ 40 of 100"],
+                  [
+                    "High priority",
+                    number(s.high),
+                    "Score ≥ " + (s.threshold ?? 40) + " of 100",
+                  ],
                 ].map(([name, value, sub]) => (
                   <div key={name}>
                     {name}
@@ -517,7 +845,7 @@ export function App() {
                   <div className="line">
                     <h2>Journal volume</h2>
                     <span>
-                      <CalendarDays /> FY 2025
+                      <CalendarDays /> {r.scope?.period || "FY 2025"}
                     </span>
                   </div>
                   <ResponsiveContainer width="100%" height={210}>
@@ -663,7 +991,10 @@ export function App() {
                         <td>
                           <b
                             className={
-                              "score " + (item.priority >= 40 ? "high" : "")
+                              "score " +
+                              (item.priority >= (s.threshold ?? 40)
+                                ? "high"
+                                : "")
                             }
                           >
                             {item.priority}
@@ -752,7 +1083,7 @@ export function App() {
                 <tr key={l.id}>
                   <td>{l.row}</td>
                   <td>
-                    {l.account} {data.accounts[l.account]}
+                    {l.account} {!r.scope && data.accounts[l.account]}
                   </td>
                   <td>{usd(l.debit)}</td>
                   <td>{usd(l.credit)}</td>
@@ -772,51 +1103,110 @@ export function App() {
           <p>
             First debit account median{" "}
             {usd(
-              s.accounts[entry.lines.find((l: Row) => l.debit).account].median,
+              s.accounts[
+                entry.lines.find((l: Row) => l.debit).account +
+                  (run.config.version === "1.1" ? " / " + entry.kind : "")
+              ].median,
             )}{" "}
             · Combined points capped at 100
           </p>
+          {entry.reverses && (
+            <>
+              <h2>Original · {entry.reverses}</h2>
+              <pre className="scroll">
+                {JSON.stringify(
+                  s.links?.find((v: Row) => v.reversal === entry.journal),
+                  null,
+                  2,
+                )}
+              </pre>
+            </>
+          )}
           <h2>Investigation</h2>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const form = e.currentTarget;
-              act(async () => {
-                await api(
-                  "scores/" + entry.score + "/reviews",
-                  post(Object.fromEntries(new FormData(form))),
-                );
-                form.reset();
-                await inspect(entry);
-                filterBy({ ...filter });
-              });
-            }}
-          >
-            <select name="status" aria-label="Status">
-              {[
-                "Selected",
-                "In review",
-                "Evidence requested",
-                "Completed",
-                "Closed",
-              ].map((x) => (
-                <option key={x}>{x}</option>
-              ))}
-            </select>
-            <textarea
-              name="note"
-              required
-              aria-label="Note"
-              placeholder="Selection rationale, evidence or conclusion"
-            />
-            <button disabled={busy}>Save decision</button>
-          </form>
+          {data.engagement.role !== "reader" && (
+            <form
+              key={entry.history[0]?.id ?? 0}
+              onSubmit={(e) => {
+                e.preventDefault();
+                const form = e.currentTarget;
+                act(async () => {
+                  await api(
+                    "scores/" + entry.score + "/reviews",
+                    post(Object.fromEntries(new FormData(form))),
+                  );
+                  form.reset();
+                  await inspect(entry);
+                  filterBy({ ...filter });
+                });
+              }}
+            >
+              {data.engagement.role !== "demo" &&
+                ["investigator", "reviewer"].map((k) => (
+                  <label key={k}>
+                    {k}
+                    <select
+                      aria-label={k}
+                      name={k}
+                      defaultValue={entry.history[0]?.details?.[k]}
+                    >
+                      <option value="">Choose member</option>
+                      {data.members.map((m: Row) => (
+                        <option key={m.username} value={m.username}>
+                          {m.username} · {m.role}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              <input
+                name="evidence"
+                aria-label="Evidence reference"
+                placeholder="Evidence reference"
+                defaultValue={entry.history[0]?.details?.evidence}
+              />
+              <select name="conclusion" aria-label="Conclusion">
+                <option value="">Conclusion</option>
+                {[
+                  "Legitimate",
+                  "Additional evidence",
+                  "Accounting exception",
+                  "Potential misstatement",
+                  "Authorization exception",
+                  "Unresolved",
+                  "Other",
+                ].map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+              <select name="status" aria-label="Status">
+                {[
+                  "Selected",
+                  "In review",
+                  "Evidence requested",
+                  "Completed",
+                  "Closed",
+                  "Reopened",
+                  "Returned",
+                ].map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+              <textarea
+                name="note"
+                required
+                aria-label="Note"
+                placeholder="Selection rationale, evidence or conclusion"
+              />
+              <button disabled={busy}>Save decision</button>
+            </form>
+          )}
           {error && <p role="alert">{error}</p>}
           {entry.history.map((h: Row) => (
             <p key={h.id}>
               <b>{h.status}</b> · {h.actor} · {h.created}
               <br />
-              {h.note}
+              {h.note} · {h.details?.evidence} · {h.details?.conclusion} ·{" "}
+              {h.details?.investigator} / {h.details?.reviewer}
             </p>
           ))}
         </dialog>
