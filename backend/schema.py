@@ -81,6 +81,7 @@ entries = Table(
     pk(),
     ref("batch"),
     string("journal"),
+    C("reverses", S),
     string("date"),
     string("posted"),
     string("user"),
@@ -133,5 +134,37 @@ reviews = Table(
     stamp(),
     string("status"),
     string("note"),
+    C("details", JSON),
     string("actor"),
+)
+
+members = Table(
+    "members",
+    meta,
+    pk(),
+    ref("engagement"),
+    string("username"),
+    string("password_hash"),
+    string("role"),
+    UniqueConstraint("engagement", "username"),
+)
+sessions = Table(
+    "sessions",
+    meta,
+    pk(),
+    ref("member"),
+    string("digest"),
+    C("expires", BigInteger, nullable=False),
+    UniqueConstraint("digest"),
+)
+activity = Table(
+    "activity",
+    meta,
+    pk(),
+    ref("engagement"),
+    stamp(),
+    string("organization"),
+    string("actor"),
+    string("action"),
+    string("resource"),
 )

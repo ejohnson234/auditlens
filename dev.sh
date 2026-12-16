@@ -9,7 +9,7 @@ if [[ -f .env ]]; then
     sleep 1
   done
 fi
-(cd backend && alembic upgrade head && python seed.py)
+(cd backend && alembic upgrade head && python seed.py && python simulation.py)
 (cd backend && exec uvicorn api:app --host 0.0.0.0 --port 8000) &
 api=$!
 trap 'kill "$api" 2>/dev/null || true' EXIT

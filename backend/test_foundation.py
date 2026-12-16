@@ -1,4 +1,7 @@
 import hashlib
+import os
+import uuid
+from sqlalchemy.schema import CreateSchema, DropSchema
 import json
 from io import BytesIO
 
@@ -142,9 +145,16 @@ def test_sparse_and_constant():
 
 @pytest.fixture
 def client(monkeypatch):
-    db = create_engine(
-        "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
-    )
+    url = os.environ.get("TEST_POSTGRES_URL")
+    if url:
+        namespace = "test_" + uuid.uuid4().hex
+        db = create_engine(url, connect_args={"options": "-csearch_path=" + namespace})
+        with db.begin() as c:
+            c.execute(CreateSchema(namespace))
+    else:
+        db = create_engine(
+            "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
+        )
     monkeypatch.setattr(api, "db", db)
     meta.create_all(db)
     with db.begin() as c:
@@ -156,8 +166,14 @@ def client(monkeypatch):
                     key_hash=hashlib.sha256(key.encode()).hexdigest(),
                 )
             )
-    with TestClient(api.app) as client:
-        yield client
+    try:
+        with TestClient(api.app) as client:
+            yield client
+    finally:
+        if url:
+            with db.begin() as c:
+                c.execute(DropSchema(namespace, cascade=True))
+        db.dispose()
 
 
 def test_workflow(client):

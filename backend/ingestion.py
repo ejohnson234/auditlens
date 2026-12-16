@@ -12,6 +12,7 @@ from openpyxl import load_workbook
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
+from assurance import Scope
 from schema import batches, entries, lines
 from simulate import accounts, fields
 
@@ -56,7 +57,7 @@ def records(data, name):
 
 def cents(s):
     if not re.fullmatch(r"[0-9]{1,8}(\.[0-9]{1,2})?", s):
-        raise ValueError("Invalid USD amount")
+        raise ValueError("Invalid amount")
     return int(Decimal(s) * 100)
 
 
@@ -65,8 +66,14 @@ def validate(data, name, controls=None, mapping=None):
     source = records(data, name)
     cols = [str(x).strip() for x in next(source, [])]
     header = [(mapping or {}).get(x, x) for x in cols]
-    if sorted(header) != sorted(fields):
-        raise ValueError("Expected columns: " + ", ".join(fields))
+    scope = (
+        Scope.model_validate(controls)
+        if isinstance(controls, dict) and "chart" in controls
+        else None
+    )
+    required = fields + (["entity", "ledger", "currency", "period"] if scope else [])
+    if sorted(header) not in [sorted(required), sorted(required + ["reverses"])]:
+        raise ValueError("Expected columns: " + ", ".join(required))
     journals = {}
     seen = set()
     issues = []
@@ -80,19 +87,29 @@ def validate(data, name, controls=None, mapping=None):
                 raise ValueError("Column count")
             r = dict(zip(header, ["" if x is None else str(x).strip() for x in raw]))
             if any(
-                (not v and k != "approver") or len(v) > 160 or "\0" in v
+                (not v and k not in ("approver", "reverses"))
+                or len(v) > 160
+                or "\0" in v
                 for k, v in r.items()
             ):
                 raise ValueError("Required field or length")
             d = date.fromisoformat(r["date"].removesuffix(" 00:00:00"))
             p = datetime.fromisoformat(r["posted"])
-            if d.year != 2025 or p.year != 2025 or p.tzinfo or len(r["posted"]) < 16:
+            if scope:
+                for attr in ("entity", "ledger", "currency", "period"):
+                    if r.pop(attr) != getattr(scope, attr):
+                        raise ValueError("Incorrect " + attr)
+                if d.isoformat()[:7] != scope.period:
+                    raise ValueError("Incorrect accounting period")
+            if p.tzinfo or len(r["posted"]) < 16:
+                raise ValueError("Expected local posting time")
+            if not scope and (d.year != 2025 or p.year != 2025):
                 raise ValueError("Expected FY2025 and local posting time")
             r.update(date=d.isoformat(), posted=p.isoformat())
             if r["kind"] not in ("Manual", "Automated"):
                 raise ValueError("Invalid kind")
             a = r.pop("account")
-            if a not in accounts:
+            if a not in (scope.chart if scope else accounts):
                 raise ValueError("Unknown account")
             dr, cr = cents(r.pop("debit")), cents(r.pop("credit"))
             if bool(dr) == bool(cr):
@@ -138,7 +155,7 @@ def validate(data, name, controls=None, mapping=None):
         balances=dict(tb),
     )
     schedule = []
-    if controls is not None:
+    if controls is not None and not scope:
         expected = Controls.model_validate(controls).model_dump()
         if not set(expected["balances"]).issubset(accounts):
             raise ValueError("Unknown control account")
@@ -179,6 +196,11 @@ def validate(data, name, controls=None, mapping=None):
             reconcile=perf_counter() - checked,
         ),
     )
+    if scope:
+        report.update(scope.reconcile(journals, actual), version="TB-1.1")
+        if issues:
+            report["status"] = "Invalid"
+    report["times"]["reconcile"] = perf_counter() - checked
     return report, journals
 
 
@@ -187,6 +209,44 @@ def ingest(conn, eng, name, data, controls=None, mapping=None):
     if conn.scalar(select(batches.c.id).filter_by(engagement=eng, digest=digest)):
         raise ValueError("Duplicate file in this engagement")
     report, journals = validate(data, name, controls, mapping)
+    scope = report.get("scope", {})
+    if prior := scope.get("previous"):
+        old = conn.scalar(select(batches.c.report).filter_by(engagement=eng, id=prior))
+        if (
+            not old
+            or old["status"] != "Reconciled"
+            or any(
+                old.get("scope", {}).get(k) != scope[k]
+                for k in ("entity", "ledger", "currency")
+            )
+            or old["scope"]["period"] >= scope["period"]
+        ):
+            raise ValueError("Invalid prior population")
+        current = date.fromisoformat(scope["period"] + "-01")
+        from datetime import timedelta
+
+        if (current - timedelta(days=1)).isoformat()[:7] != old["scope"]["period"]:
+            raise ValueError("Previous batch must immediately precede this month")
+        closing = {r["account"]: r["calculated"] for r in old["trial"]}
+        for row in report["trial"]:
+            last = closing.pop(row["account"], 0)
+            row["previousClosing"] = last
+            if (
+                row["control"]["opening"] is not None
+                and last != row["control"]["opening"]
+            ):
+                row["issues"].append("Opening differs from previous batch")
+                row["status"] = "Mismatch"
+                if report["status"] != "Invalid":
+                    report["status"] = "Mismatch"
+        if any(closing.values()):
+            report["errors"].append("Missing accounts with prior balances")
+            if report["status"] != "Invalid":
+                report["status"] = "Mismatch"
+        if set(journals).intersection(
+            conn.scalars(select(entries.c.journal).filter_by(batch=prior))
+        ):
+            raise ValueError("Ambiguous prior journal")
     bid = conn.execute(
         batches.insert().values(
             engagement=eng, filename=name, digest=digest, source=data, report=report

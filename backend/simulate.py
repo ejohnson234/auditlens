@@ -89,7 +89,7 @@ fields = [
 scenarios = ["duplicate", "near", "large", "weekend", "late", "rare", "close", "self"]
 
 
-def generate(n=50000, seed=42, rate=0.025, defect=None):
+def generate(n=50000, seed=42, rate=0.025, defect=None, period=None):
     rng = random.Random(seed)
     out = StringIO(newline="")
     writer = csv.writer(out)
@@ -110,7 +110,10 @@ def generate(n=50000, seed=42, rate=0.025, defect=None):
         else:
             desc, d, c, _ = rng.choices(events, weights=[e[-1] for e in events])[0]
             month = rng.choices(range(1, 13), weights=[7] * 9 + [9, 12, 15])[0]
-            end = calendar.monthrange(2025, month)[1]
+            year = 2025
+            if period:
+                year, month = map(int, period.split("-"))
+            end = calendar.monthrange(year, month)[1]
             day = rng.randint(1, end)
             manual = (
                 desc in ("Accrual", "Sales allowance", "Reclassification")
@@ -128,7 +131,7 @@ def generate(n=50000, seed=42, rate=0.025, defect=None):
                 if manual or rng.random() < 0.89
                 else 2
             )
-            dt = datetime(2025, month, day, hour, rng.randrange(60))
+            dt = datetime(year, month, day, hour, rng.randrange(60))
             if scenario == "weekend":
                 dt = dt.replace(
                     day=next(k for k in range(1, 8) if dt.replace(day=k).weekday() == 5)

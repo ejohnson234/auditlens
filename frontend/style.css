@@ -437,3 +437,12 @@ dialog h2 {
     max-width: 135px;
   }
 }
+label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  margin: 12px 0;
+}
+summary {
+  cursor: pointer;
+  margin: 10px 0;
+}
