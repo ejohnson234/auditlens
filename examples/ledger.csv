@@ -1,0 +1,3 @@
+journal,date,posted,user,approver,kind,description,document,sequence,account,debit,credit
+E001,2025-01-31,2025-01-31T21:10,Sam,Sam,Manual,Vendor payment,TX42,1,2000,125.35,0
+E001,2025-01-31,2025-01-31T21:10,Sam,Sam,Manual,Vendor payment,TX42,2,1000,0,125.35
