@@ -13,6 +13,8 @@ source env.sh
 (cd frontend && node smoke.mjs)
 ```
 
-TEST_IMPORT=1 node smoke.mjs additionally creates a new two-line batch, runs detection and records a selection. Browser checks regenerate screenshots. CI checks SQLite migrations, backend tests, demo and experiment, Vitest, TypeScript and production build. Browser and PostgreSQL checks are local here.
+TEST_IMPORT=1 node smoke.mjs additionally creates a new two-line batch, runs detection and records a selection. Browser checks regenerate screenshots. CI checks SQLite migrations, backend tests, demo and experiment, Vitest, TypeScript and production build. The PostgreSQL job also migrates a fresh Compose database and repeats pytest in isolated test schemas. Browser checks run locally.
 
-Local results were 20 passing backend tests and 3 passing frontend tests. Chromium passed sign-in, dashboard, drilldown, export, reconciliation, import, detection, decision and queue checks. TestClient emitted an httpx deprecation warning. Vite reported bundle size and dependency directive warnings. Check hosted CI separately.
+Milestone 1 results were 20 passing backend tests and 3 passing frontend tests. Chromium passed sign-in, dashboard, drilldown, export, reconciliation, import, detection, decision and queue checks. TestClient emitted an httpx deprecation warning. Vite reported bundle size and dependency directive warnings. Check hosted CI separately.
+
+For 1.1 use `TEST_POSTGRES_URL="$DATABASE_URL" pytest -q` from backend with a PostgreSQL test database and schema creation privileges. With both servers running, execute `node assurance.mjs` in frontend after dev.sh has generated demo/monthly. On repeat supply MONTHLY_ID with the existing monthly batch ID. The script adds a run, checks Excel and saves actual screenshots. The optional ignored frontend/.env.local accepts AUDITLENS_HOST for the exact preview hostname. With Compose, AUDITLENS_DB can select an already provisioned database. Defaults remain unchanged. See the [report](MILESTONE_1_1.md) for current results.
