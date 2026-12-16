@@ -1,6 +1,9 @@
 """Re-run the demo in an empty DB, then measure authenticated reads."""
 
-import resource, runpy, statistics, time
+import resource
+import runpy
+import statistics
+import time
 from pathlib import Path
 from fastapi.testclient import TestClient
 from sqlalchemy import select
